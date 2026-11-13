@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GST Historical Compliance Archive — VisionQuantech</title>
+<style>
+body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:900px;margin:0 auto;padding:24px 16px;color:#111;line-height:1.5}
+h1{font-size:26px;margin:0 0 4px}h2{font-size:20px;margin-top:28px}
+p.sub{color:#555;margin:0 0 20px}
+label{display:block;font-weight:600;margin:14px 0 4px}
+input[type=text],input[type=number],input[type=date],textarea,select{width:100%;padding:9px 10px;border:1px solid #bbb;border-radius:6px;font:inherit;box-sizing:border-box}
+textarea{min-height:90px}small{color:#666;font-weight:400}
+button{padding:10px 18px;border:0;border-radius:6px;background:#111;color:#fff;font:inherit;cursor:pointer;margin:12px 8px 0 0}
+button.secondary{background:#eee;color:#111}
+#status{color:#555;margin-top:10px}
+.card{border:1px solid #ddd;border-radius:8px;padding:14px 16px;margin:14px 0}
+.err{color:#b00020;white-space:pre-wrap}.note{color:#555;font-size:14px}
+.good{color:#0a6b2e}.bad{color:#b00020}.warn{color:#8a5a00}
+table{border-collapse:collapse;width:100%;margin:10px 0}th,td{border:1px solid #ddd;padding:6px 8px;text-align:left}th{background:#f4f4f4}td.num,th.num{text-align:right}
+.saved{border-top:1px solid #ddd;margin-top:24px;padding-top:8px}
+</style>
+</head>
+<body>
+<h1>GST Historical Compliance Archive</h1>
+<p class="sub">Year-wise GST archive per FY and GSTIN: returns filed, tax paid, ITC claimed, notices and refunds — with a searchable timeline, missing-period flags, and a year-end archive pack (JSON + printable HTML). All data stays in your browser.</p>
+
+<form id="f" onsubmit="calc();return false;">
+<label>GSTIN (optional) <input type="text" data-f="gstin" placeholder="09ABCDE1234F1Z5" maxlength="15"></label>
+<label>Financial year * <small>YYYY-YY, e.g. 2025-26 (Apr 2025 – Mar 2026)</small> <input type="text" data-f="fy" placeholder="2025-26" value="2025-26"></label>
+<label>Filings — one per line: <small>period,return,filed-date,tax-paid,itc-claimed,refund,notice — e.g. <code>2025-04,GSTR-3B,2025-05-20,45000,38000,0,</code></small>
+<textarea data-f="entries_text" placeholder="2025-04,GSTR-1,2025-05-11,0,0,0,&#10;2025-04,GSTR-3B,2025-05-20,45000,38000,0,"></textarea></label>
+<button type="submit">Build archive</button>
+<button type="button" class="secondary" onclick="loadSample()">Load sample rows</button>
+<button type="button" class="secondary" id="savebtn" style="display:none" onclick="save()">Save result</button>
+<button type="button" class="secondary" id="expbtn" style="display:none" onclick="expJSON()">Export JSON pack</button>
+<button type="button" class="secondary" id="expbtn2" style="display:none" onclick="expHTML()">Export printable HTML</button>
+</form>
+<p id="status"></p>
+<div id="out"></div>
+<script>
+function parseEntries(text){
+  var out=[];
+  text.split(/\n/).forEach(function(line){
+    line=line.trim(); if(!line) return;
+    var p=line.split(',').map(function(s){return s.trim();});
+    out.push({period:p[0]||'',return_type:(p[1]||'').toUpperCase(),filed_date:p[2]||'',tax_paid:num(p[3]),itc_claimed:num(p[4]),refund:num(p[5]),notice:p.slice(6).join(',')||''});
+  });
+  return out;
+}
+function loadSample(){
+  document.querySelector('[data-f=entries_text]').value='2025-04,GSTR-1,2025-05-11,0,0,0,\n2025-04,GSTR-3B,2025-05-20,45000,38000,0,\n2025-05,GSTR-1,2025-06-11,0,0,0,\n2025-05,GSTR-3B,2025-06-20,52000,41000,0,\n2025-06,GSTR-3B,2025-07-20,48000,40000,0,Scrutiny notice received';
+  calc();
+}
+function fyMonths(y){var m=[];for(var i=0;i<12;i++){var yy=y+Math.floor((3+i)/12);var mm=(3+i)%12+1;m.push(yy+'-'+String(mm).padStart(2,'0'));}return m;}
+function calc(){
+  var gstin=(document.querySelector('[data-f=gstin]').value||'').trim().toUpperCase();
+  var fy=(document.querySelector('[data-f=fy]').value||'').trim();
+  var mm=fy.match(/^(\d{4})-(\d{2})$/);
+  var out=document.getElementById('out');
+  if(!mm||parseInt(mm[2],10)!==(parseInt(mm[1],10)+1)%100){out.innerHTML='<p class="err">fy must be YYYY-YY, e.g. 2025-26</p>';return;}
+  if(gstin&&!/^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$/.test(gstin)){out.innerHTML='<p class="err">gstin looks invalid — 15 characters, e.g. 09ABCDE1234F1Z5</p>';return;}
+  var entries=parseEntries(document.querySelector('[data-f=entries_text]').value);
+  var bad=entries.find(function(e){return !/^\d{4}-\d{2}$/.test(e.period)||['GSTR-1','GSTR-3B','GSTR-9','CMP-08','GSTR-4'].indexOf(e.return_type)<0;});
+  if(bad){out.innerHTML='<p class="err">Bad row: period must be YYYY-MM and return one of GSTR-1, GSTR-3B, GSTR-9, CMP-08, GSTR-4.</p>';return;}
+  var months=fyMonths(parseInt(mm[1],10));
+  var filed={};entries.forEach(function(e){filed[e.period+'|'+e.return_type]=e;});
+  var missing=[];months.forEach(function(m){['GSTR-1','GSTR-3B'].forEach(function(r){if(!filed[m+'|'+r])missing.push({period:m,return_type:r});});});
+  var tl=entries.slice().sort(function(a,b){return (a.period+a.return_type)<(b.period+b.return_type)?-1:1;});
+  var tax=0,itc=0,ref=0,notices=0,nodate=0;
+  tl.forEach(function(e){tax+=e.tax_paid;itc+=e.itc_claimed;ref+=e.refund;if(e.notice)notices++;if(!e.filed_date)nodate++;});
+  var r={title:'GST Compliance Archive FY '+fy+(gstin?' — '+gstin:''),gstin:gstin,fy:fy,months:months,timeline:tl,missing:missing,missing_count:missing.length,months_with_filings:new Set(tl.filter(function(e){return e.return_type==='GSTR-1'||e.return_type==='GSTR-3B';}).map(function(e){return e.period;})).size,completeness_pct:Math.round(1000*(24-missing.length)/24)/10,total_tax_paid:Math.round(tax*100)/100,total_itc_claimed:Math.round(itc*100)/100,total_refunds:Math.round(ref*100)/100,net_tax_cash:Math.round((tax-itc)*100)/100,notices:tl.filter(function(e){return e.notice;}),notice_count:notices,entries_without_filed_date:nodate,flags:[]};
+  if(missing.length)r.flags.push(missing.length+' expected monthly return(s) missing for this FY — file or confirm non-applicability.');
+  if(notices)r.flags.push(notices+' filing(s) carry a notice — keep the notice text with the archive.');
+  if(nodate)r.flags.push(nodate+' filing(s) have no filed date — add the date from the portal before archiving.');
+  if(!missing.length&&!notices)r.flags.push('No missing monthly returns and no notices recorded for this FY.');
+  window._last=r;
+  var h='<div class="card"><h2>'+esc(r.title)+'</h2><p>Completeness: <b>'+r.completeness_pct+'%</b> ('+(24-missing.length)+' of 24 expected monthly returns) &nbsp;|&nbsp; Months with filings: '+r.months_with_filings+' of 12</p>';
+  h+='<table><tr><th>Total tax paid</th><th>ITC claimed</th><th>Net tax (cash)</th><th>Refunds</th><th>Notices</th></tr><tr><td class="num">'+inr(r.total_tax_paid)+'</td><td class="num">'+inr(r.total_itc_claimed)+'</td><td class="num">'+inr(r.net_tax_cash)+'</td><td class="num">'+inr(r.total_refunds)+'</td><td class="num">'+r.notice_count+'</td></tr></table>';
+  h+='<h3>Timeline ('+tl.length+' filings)</h3>';
+  if(tl.length){h+='<table><tr><th>Period</th><th>Return</th><th>Filed</th><th class="num">Tax paid</th><th class="num">ITC</th><th>Notice</th></tr>'+tl.map(function(e){return '<tr><td>'+esc(e.period)+'</td><td>'+esc(e.return_type)+'</td><td>'+fmtDate(e.filed_date)+'</td><td class="num">'+inr(e.tax_paid)+'</td><td class="num">'+inr(e.itc_claimed)+'</td><td>'+esc(e.notice||'—')+'</td></tr>';}).join('')+'</table>';}else{h+='<p>No filings entered yet.</p>';}
+  h+='<h3>Missing returns ('+missing.length+')</h3><p>'+(missing.length?missing.map(function(m){return esc(m.period+' '+m.return_type);}).join(', '):'None — all 24 monthly returns present.')+'</p>';
+  h+='<h3>Flags</h3><ul>'+r.flags.map(function(f){return '<li>'+esc(f)+'</li>';}).join('')+'</ul><p class="note">Archive pack = the JSON + printable HTML export. Figures come only from your entries — verify against gst.gov.in before relying on them.</p></div>';
+  out.innerHTML=h;
+  document.getElementById('savebtn').style.display='';document.getElementById('expbtn').style.display='';document.getElementById('expbtn2').style.display='';
+}
+function expJSON(){if(window._last)download('gst-archive-'+window._last.fy+'.json',JSON.stringify(window._last,null,1),'application/json');}
+function expHTML(){if(!window._last)return;var r=window._last;var rows=r.timeline.map(function(e){return '<tr><td>'+esc(e.period)+'</td><td>'+esc(e.return_type)+'</td><td>'+esc(e.filed_date||'—')+'</td><td>'+e.tax_paid.toFixed(2)+'</td><td>'+e.itc_claimed.toFixed(2)+'</td><td>'+esc(e.notice||'—')+'</td></tr>';}).join('');var miss=r.missing.map(function(m){return '<li>'+esc(m.period+' '+m.return_type)+'</li>';}).join('')||'<li>None</li>';download('gst-archive-'+r.fy+'.html','<!doctype html><html><head><meta charset="utf-8"><title>'+esc(r.title)+'</title></head><body><h1>'+esc(r.title)+'</h1><p>FY '+esc(r.fy)+' | GSTIN '+esc(r.gstin||'—')+' | Completeness '+r.completeness_pct+'%</p><p>Total tax paid Rs '+r.total_tax_paid.toFixed(2)+' | ITC Rs '+r.total_itc_claimed.toFixed(2)+' | Refunds Rs '+r.total_refunds.toFixed(2)+' | Notices '+r.notice_count+'</p><table border="1"><tr><th>Period</th><th>Return</th><th>Filed</th><th>Tax</th><th>ITC</th><th>Notice</th></tr>'+rows+'</table><h2>Missing returns</h2><ul>'+miss+'</ul></body></html>','text/html');}
+</script>
+
+<p id="status"></p>
+<div id="out"></div>
+<div class="saved"><h2>Saved results</h2><ul id="saved"></ul><p class="note">Saved results are stored in this browser (localStorage) and, when the local server is running, also on the server via Save.</p></div>
+<script>
+function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+function inr(n){if(n==null||isNaN(n))return '—';return 'Rs '+Math.round(n).toLocaleString('en-IN');}
+function fmtDate(d){if(!d)return '—';var p=String(d).split('-');if(p.length!==3)return esc(d);var M=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];var mi=parseInt(p[1],10)-1;if(mi<0||mi>11)return esc(d);return esc(p[2])+'-'+M[mi]+'-'+esc(p[0]);}
+function num(v){var n=parseFloat(v);return isNaN(n)?0:n;}
+function download(name,text,mime){var b=new Blob([text],{type:mime||'text/plain'});var a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;a.click();setTimeout(function(){URL.revokeObjectURL(a.href);},1000);}
+function collect(){var body={};document.querySelectorAll('[data-f]').forEach(function(el){if(el.type==='checkbox'){body[el.dataset.f]=el.checked;}else if(el.type==='number'){body[el.dataset.f]=el.value===''?'':Number(el.value);}else{body[el.dataset.f]=el.value;}});return body;}
+async function save(){if(!window._last)return;try{var r=await fetch('/api/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({result:window._last})});var j=await r.json();if(r.ok){document.getElementById('status').textContent='Saved on server — id '+j.id;listServer();return;}}catch(e){}var k='vq_gst-compliance-archive';var arr=[];try{arr=JSON.parse(localStorage.getItem(k)||'[]');}catch(e){}arr.push({id:Date.now().toString(36),title:window._last.title,result:window._last});localStorage.setItem(k,JSON.stringify(arr.slice(-100)));document.getElementById('status').textContent='Saved in this browser (localStorage).';listLocal();}
+async function listServer(){try{var r=await fetch('/api/items');var j=await r.json();if(j.items&&j.items.length){document.getElementById('saved').innerHTML=j.items.map(function(e){return '<li>'+esc(e.title)+' <a href="/api/export/'+e.id+'?fmt=md">md</a> <a href="/api/export/'+e.id+'?fmt=json">json</a> <button onclick="delid(\''+e.id+'\')">Delete</button></li>';}).join('');return;}}catch(e){}listLocal();}
+function listLocal(){var k='vq_gst-compliance-archive';var arr=[];try{arr=JSON.parse(localStorage.getItem(k)||'[]');}catch(e){}document.getElementById('saved').innerHTML=arr.length?arr.slice().reverse().map(function(e){return '<li>'+esc(e.title)+' (browser-saved) <button onclick="delLocal(\''+e.id+'\')">Delete</button></li>';}).join(''):'<li>No saved results yet.</li>';}
+async function delid(id){await fetch('/api/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:id})});listServer();}
+function delLocal(id){var k='vq_gst-compliance-archive';var arr=[];try{arr=JSON.parse(localStorage.getItem(k)||'[]');}catch(e){}localStorage.setItem(k,JSON.stringify(arr.filter(function(e){return e.id!==id; })));listLocal();}
+listServer();
+</script>
+</body>
+</html>
