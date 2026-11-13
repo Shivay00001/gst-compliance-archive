@@ -1,0 +1,24 @@
+{
+ "gstin": "09ABCDE1234F1Z5",
+ "fy": "2025-26",
+ "entries": [
+  {
+   "period": "2025-04",
+   "return_type": "GSTR-1",
+   "filed_date": "2025-05-11",
+   "tax_paid": 0,
+   "itc_claimed": 0,
+   "refund": 0,
+   "notice": ""
+  },
+  {
+   "period": "2025-04",
+   "return_type": "GSTR-3B",
+   "filed_date": "2025-05-20",
+   "tax_paid": 45000,
+   "itc_claimed": 38000,
+   "refund": 0,
+   "notice": ""
+  }
+ ]
+}
