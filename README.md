@@ -1,5 +1,7 @@
 # GST Historical Compliance Archive
 
+Built by [VisionQuantech](https://visionquantech.com) — AI agents, apps & tools for small businesses.
+
 Year-wise archive: per FY, per GSTIN, returns filed (GSTR-1/3B dates), tax paid, ITC claimed, notices, refunds. Builds a searchable timeline, flags missing periods, and exports a year-end archive pack (JSON + printable HTML). Client-side storage only.
 
 ## Run
